@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Megamp Claim Line</title>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e9edf5;--ink:#14213d;--muted:#56627d;--line:#c9d1e2;--New:#3a86ff;--Inspection:#ffbe0b;--Approved:#12b886;--Rejected:#ff5d73}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Overpass,"Segoe UI",system-ui,sans-serif}
+main{max-width:1060px;margin:auto;padding:32px 18px 60px}
+h1{margin:0;font-size:44px;font-weight:800;letter-spacing:-.02em}
+header p{margin:0 0 20px;color:var(--muted);font-size:17px}
+:focus-visible{outline:3px solid #8b5cf6;outline-offset:2px}
+
+/* route map */
+.scroll{overflow-x:auto;background:var(--ink);border-radius:26px}
+.map{position:relative;min-width:760px}
+.map svg{display:block;width:100%}
+.track{fill:none;stroke-width:12;stroke-linecap:round;stroke-linejoin:round}
+.sign{position:absolute;transform:translate(-50%,-50%);display:flex;gap:10px;align-items:center;padding:5px 16px 5px 6px;border:3px solid var(--c);border-radius:99px;background:#fff;color:var(--ink);font:600 15px Overpass,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.sign b{min-width:32px;height:32px;display:grid;place-items:center;border-radius:99px;background:var(--c);font-size:18px}
+.sign.on{background:var(--c)}
+.token{cursor:pointer;transition:transform .9s cubic-bezier(.6,0,.3,1)}
+.token circle{fill:#fff;stroke-width:4}
+.token text{font-size:11px;font-weight:800;text-anchor:middle;fill:var(--ink)}
+
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:26px 0 12px}
+.bar input,.bar select{padding:11px 18px;border:2px solid var(--ink);border-radius:99px;background:#fff;color:var(--ink);font:inherit}
+.bar input{flex:1 1 250px}
+.count{margin-left:auto;color:var(--muted)}
+
+table{width:100%;min-width:840px;border-collapse:separate;border-spacing:0 6px}
+th{text-align:left;font-weight:400;color:var(--muted);padding:0 14px}
+td{background:#fff;padding:12px 14px}
+td:first-child{border-left:10px solid var(--c);border-radius:12px 0 0 12px;font-weight:800}
+td:last-child{border-radius:0 12px 12px 0;text-align:right;white-space:nowrap}
+.stops{display:inline-flex;align-items:center;margin-right:9px;vertical-align:middle}
+.stops i{width:12px;height:12px;border-radius:50%;border:3px solid var(--line)}
+.stops i+i{margin-left:14px;position:relative}
+.stops i+i::before{content:"";position:absolute;right:9px;top:1px;width:14px;height:4px;background:var(--line)}
+.stops i.on{border-color:var(--c);background:var(--c)}
+.stops i.on::before{background:var(--c)}
+.go{margin-left:6px;padding:7px 15px;border:2px solid var(--ink);border-radius:99px;background:var(--ink);color:#fff;font:600 14px Overpass,system-ui,sans-serif;cursor:pointer}
+.go.reject{background:#fff;color:var(--ink);border-color:var(--Rejected)}
+.empty{text-align:center;color:var(--muted);padding:30px}
+@media(prefers-reduced-motion:reduce){.token{transition:none}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Megamp Claim Line</h1>
+    <p><strong id="total"></strong> warranty claims in total. Pick a station to filter, or a numbered dot to find one claim.</p>
+  </header>
+
+  <div class="scroll">
+    <div class="map" id="map">
+      <svg id="svg" viewBox="0 0 1000 340" aria-label="Claim route map">
+        <path class="track" stroke="var(--New)" d="M130 170H470"/>
+        <path class="track" stroke="var(--Inspection)" d="M470 170H600"/>
+        <path class="track" stroke="var(--Approved)" d="M600 170L680 90H860"/>
+        <path class="track" stroke="var(--Rejected)" d="M600 170L680 250H860"/>
+      </svg>
+    </div>
+  </div>
+
+  <div class="bar">
+    <input id="search" type="search" placeholder="Search claim number or serial" aria-label="Search claims">
+    <select id="status" aria-label="Filter by status"><option value="All">All statuses</option></select>
+    <span class="count" id="count" aria-live="polite"></span>
+  </div>
+
+  <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>Claim</th><th>Serial</th><th>Model</th><th>City</th><th>Raised</th><th>Stage</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <p class="empty" id="empty" hidden>No claims match. Clear the search or pick another status.</p>
+</main>
+
+<script>
+// Each station: where its sign sits, where its claim dots start, and how far along the line it is
+const STATIONS = {
+  New:        { sign: [170, 100], dots: [170, 205], step: 1 },
+  Inspection: { sign: [470, 100], dots: [470, 205], step: 2 },
+  Approved:   { sign: [840, 40],  dots: [840, 122], step: 3 },
+  Rejected:   { sign: [840, 305], dots: [840, 218], step: 3, up: true }
+};
+// Allowed moves. Approved and Rejected are final.
+const NEXT = { New: ["Inspection"], Inspection: ["Approved", "Rejected"], Approved: [], Rejected: [] };
+const LABEL = { Inspection: "Start inspection", Approved: "Approve", Rejected: "Reject" };
+
+const claims = [
+  ["WC-1001","MB12-240518-0042","MB-12V-100Ah","Mysuru","2026-11-28","Inspection"],
+  ["WC-1002","MB12-240611-0107","MB-12V-100Ah","Bengaluru","2026-11-29","New"],
+  ["WC-1003","MB24-230902-0311","MB-24V-150Ah","Hubballi","2026-11-12","Approved"],
+  ["WC-1004","MB12-240203-0558","MB-12V-75Ah","Mangaluru","2026-11-15","Rejected"],
+  ["WC-1005","MB12-240718-0219","MB-12V-100Ah","Belagavi","2026-12-01","New"],
+  ["WC-1006","MB48-231120-0034","MB-48V-200Ah","Tumakuru","2026-11-20","Inspection"],
+  ["WC-1007","MB12-240305-0671","MB-12V-75Ah","Shivamogga","2026-11-03","Approved"],
+  ["WC-1008","MB24-240129-0188","MB-24V-150Ah","Bengaluru","2026-12-03","New"],
+  ["WC-1009","MB12-240822-0425","MB-12V-100Ah","Davanagere","2026-11-24","Inspection"],
+  ["WC-1010","MB48-240114-0067","MB-48V-200Ah","Ballari","2026-11-08","Approved"],
+  ["WC-1011","MB12-240509-0793","MB-12V-75Ah","Mysuru","2026-12-04","New"],
+  ["WC-1012","MB24-231215-0246","MB-24V-150Ah","Kalaburagi","2026-11-18","Rejected"],
+  ["WC-1013","MB12-240627-0314","MB-12V-100Ah","Udupi","2026-12-05","Inspection"],
+  ["WC-1014","MB48-240410-0152","MB-48V-200Ah","Hassan","2026-12-06","New"],
+  ["WC-1015","MB12-240301-0829","MB-12V-75Ah","Bengaluru","2026-11-05","Approved"]
+].map(([claimNo, serial, model, city, date, status]) => ({ claimNo, serial, model, city, date, status }));
+
+const $ = id => document.getElementById(id);
+const color = status => `var(--${status})`;
+const formatDate = iso => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function setFilter(status) {
+  $("status").value = status;
+  render();
+}
+
+// Signs and dots are created once, so dots can glide when their claim moves
+for (const [status, { sign }] of Object.entries(STATIONS)) {
+  $("status").append(el("option", { textContent: status }));
+  const button = el("button", { type: "button", className: "sign", id: "sign-" + status },
+    el("b"), status);
+  button.style.cssText = `left:${sign[0] / 10}%;top:${sign[1] / 3.4}%;--c:${color(status)}`;
+  button.onclick = () => setFilter($("status").value === status ? "All" : status);
+  $("map").append(button);
+}
+
+const dots = new Map(claims.map(claim => {
+  const dot = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  dot.setAttribute("class", "token");
+  dot.setAttribute("tabindex", "0");
+  dot.setAttribute("role", "button");
+  dot.setAttribute("aria-label", "Find claim " + claim.claimNo);
+  dot.innerHTML = `<circle r="12"/><text y="4">${claim.claimNo.slice(-2)}</text><title>${claim.claimNo}, ${claim.city}</title>`;
+  dot.onclick = () => { $("search").value = claim.claimNo; setFilter("All"); };
+  dot.onkeydown = e => { if (e.key === "Enter") dot.onclick(); };
+  $("svg").append(dot);
+  return [claim, dot];
+}));
+
+function renderMap() {
+  for (const [status, station] of Object.entries(STATIONS)) {
+    const group = claims.filter(c => c.status === status);
+    const sign = $("sign-" + status);
+    sign.querySelector("b").textContent = group.length;
+    sign.classList.toggle("on", $("status").value === status);
+
+    group.forEach((claim, i) => {
+      const row = Math.floor(i / 8);
+      const inRow = Math.min(8, group.length - row * 8);
+      const x = station.dots[0] + (i % 8 - (inRow - 1) / 2) * 28;
+      const y = station.dots[1] + row * (station.up ? -28 : 28);
+      dots.get(claim).style.transform = `translate(${x}px, ${y}px)`;
+      dots.get(claim).querySelector("circle").style.stroke = color(status);
+    });
+  }
+}
+
+function moveClaim(claim, status) {
+  claim.status = status;
+  render();
+}
+
+function claimRow(claim) {
+  const stops = el("span", { className: "stops" },
+    ...[1, 2, 3].map(n => el("i", { className: n <= STATIONS[claim.status].step ? "on" : "" })));
+  const actions = NEXT[claim.status].map(status => {
+    const button = el("button", {
+      type: "button",
+      className: status === "Rejected" ? "go reject" : "go",
+      textContent: LABEL[status],
+      ariaLabel: `${LABEL[status]} claim ${claim.claimNo}`
+    });
+    button.onclick = () => moveClaim(claim, status);
+    return button;
+  });
+
+  const row = el("tr", {},
+    ...[claim.claimNo, claim.serial, claim.model, claim.city, formatDate(claim.date)]
+      .map(text => el("td", { textContent: text })),
+    el("td", {}, stops, claim.status),
+    el("td", {}, ...(actions.length ? actions : ["Closed"])));
+  row.style.setProperty("--c", color(claim.status));
+  return row;
+}
+
+function renderTable() {
+  const query = $("search").value.trim().toLowerCase();
+  const status = $("status").value;
+  const visible = claims
+    .filter(c => status === "All" || c.status === status)
+    .filter(c => `${c.claimNo} ${c.serial}`.toLowerCase().includes(query))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  $("rows").replaceChildren(...visible.map(claimRow));
+  $("count").textContent = `Showing ${visible.length} of ${claims.length}`;
+  $("empty").hidden = visible.length > 0;
+}
+
+function render() {
+  $("total").textContent = claims.length;
+  renderMap();
+  renderTable();
+}
+
+$("search").oninput = renderTable;
+$("status").onchange = render;
+render();
+</script>
+</body>
+</html>

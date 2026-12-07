@@ -1,0 +1,23 @@
+Megamp internship task: notes
+
+What I built
+- index.html: warranty claims dashboard, plain HTML/CSS/JS, no libraries. Open it directly in a browser.
+- proposal.pdf: one-page backend proposal (Azure App Service + PostgreSQL, roles, tables, diagram).
+
+Design choices
+- The page is a transit map called "Claim Line". The four statuses are stations, and the line splits into Approved and Rejected.
+- Each station sign shows its count (the summary cards). Clicking it filters the table.
+- Each claim is a numbered dot that glides to its new station when updated. Clicking a dot finds that claim.
+- Inspection has two next steps (Approve or Reject). Approved and Rejected are final.
+
+What I would add with more time
+- Save changes to a real backend (see proposal) so updates are not lost on refresh.
+- Undo for a wrong click, plus a note field when rejecting a claim.
+- Sort by clicking column headings, and a date range filter.
+- Login and roles, so only managers can approve or reject.
+- Pagination for large lists, and automated tests for the stage rules.
+- Test with a screen reader and on more phones.
+
+AI tools used
+- Claude (Anthropic) helped write the code (including the map design) and the proposal text.
+- I should read through everything and be ready to explain and change it in the interview.
